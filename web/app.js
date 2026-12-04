@@ -839,7 +839,11 @@ async function xferView() {
 /* ---------------- 할 일(미리 조사 + 직접 할 일) ---------------- */
 function todoItems() {
   const out = [];
-  if (DB.apk) out.push({ id: 'apk' + DB.apk.versionCode, t: `새 앱 버전 ${DB.apk.versionName || ''} 설치`, d: DB.apk.note || '화면 말고 앱 껍데기가 바뀐 업데이트라 한 번 설치가 필요해요', k: '설치', url: DB.apk.url });
+  if (DB.apk) {
+    const ap = DB.apk; const nat = A && A.installApk;
+    const st = !nat ? '' : ap.downloading ? ' · 받는 중…' : ap.ready ? ' · 받아 둠, 설치만 누르면 돼요' : A.isUnmetered() ? '' : ' · 와이파이에서 자동으로 받아요';
+    out.push({ id: 'apk' + ap.versionCode, t: `새 앱 버전 ${ap.versionName || ''} 설치`, d: (ap.note || '화면 말고 앱 껍데기가 바뀐 업데이트라 한 번 설치가 필요해요') + st, k: '설치', url: nat ? '' : ap.url, apk: nat ? (ap.ready ? 'install' : 'get') : '' });
+  }
   const cc = S.cc;
   P.apps(cc).forEach(([n, why]) => out.push({ id: 'app:' + cc + ':' + n, t: `${n} 설치`, d: `${P.countryName(cc)} · ${why}${A && A.isUnmetered() ? ' · 지금 와이파이' : ' · 와이파이에서 권장'}`, k: '앱', url: `https://play.google.com/store/search?q=${encodeURIComponent(n)}&c=apps` }));
   const n = Date.now();
@@ -856,7 +860,7 @@ function inboxView() {
    <button class="btn line full sm" id="resBtn" style="margin-top:8px">지금 조사하기${A && !A.isUnmetered() ? ' (모바일 데이터)' : ''}</button>
    <div class="src" style="margin-top:6px">밤사이 클라우드 조사는 아직 연결 전이에요. 지금은 폰이 와이파이일 때 직접 받아 둡니다.</div></div>
   <div class="h"><h2>직접 눌러야 할 일</h2><span class="src">설치·결제는 직접</span></div>
-  ${items.map((a) => { const d = DB.done[a.id]; return `<div class="card" style="${d ? 'opacity:.55' : ''}"><div class="h"><b>${esc(a.t)}</b><span class="chip ${a.k === '반영' ? 'ok' : a.k === '확인' ? 'warn' : 'acc'}">${a.k}</span></div><div class="src" style="margin:2px 0 8px">${esc(a.d)}</div><div style="display:flex;gap:6px">${d ? '<span class="chip ok">완료</span>' : `${a.url ? `<button class="btn pri sm" data-open="${esc(a.url)}">열기</button>` : ''}${a.edit ? `<button class="btn pri sm" data-editleg="${a.edit}">입력</button>` : ''}${a.req ? `<button class="btn pri sm" data-reqseen="${a.req}">확인</button>` : ''}<button class="btn line sm" data-done="${esc(a.id)}">완료 표시</button>`}</div></div>`; }).join('')}`;
+  ${items.map((a) => { const d = DB.done[a.id]; return `<div class="card" style="${d ? 'opacity:.55' : ''}"><div class="h"><b>${esc(a.t)}</b><span class="chip ${a.k === '반영' ? 'ok' : a.k === '확인' ? 'warn' : 'acc'}">${a.k}</span></div><div class="src" style="margin:2px 0 8px">${esc(a.d)}</div><div style="display:flex;gap:6px">${d ? '<span class="chip ok">완료</span>' : `${a.url ? `<button class="btn pri sm" data-open="${esc(a.url)}">열기</button>` : ''}${a.apk ? `<button class="btn pri sm" data-apk="${a.apk}">${a.apk === 'install' ? '설치' : '지금 받기'}</button>` : ''}${a.edit ? `<button class="btn pri sm" data-editleg="${a.edit}">입력</button>` : ''}${a.req ? `<button class="btn pri sm" data-reqseen="${a.req}">확인</button>` : ''}<button class="btn line sm" data-done="${esc(a.id)}">완료 표시</button>`}</div></div>`; }).join('')}`;
 }
 let researching = false;
 async function research(manual) {
@@ -1231,6 +1235,7 @@ function bind(root) {
   $$('[data-open]', root).forEach((b) => (b.onclick = (e) => { e.preventDefault(); open(b.dataset.open); }));
   $$('[data-mapsearch]', root).forEach((b) => (b.onclick = () => { const pk = P.map(S.cc); openMap(pk.search(b.dataset.mapsearch), P.google.search(b.dataset.mapsearch)); }));
   $$('[data-done]', root).forEach((b) => (b.onclick = () => { DB.done[b.dataset.done] = Date.now(); save(); render(); }));
+  $$('[data-apk]', root).forEach((b) => (b.onclick = () => { if (b.dataset.apk === 'install') A.installApk(); else { A.downloadApk(); toast('새 앱 버전 받는 중…'); } }));
   $$('[data-reqseen]', root).forEach((b) => (b.onclick = () => { DB.seenReq[b.dataset.reqseen] = 1; save(); render(); }));
   $$('[data-req]', root).forEach((b) => (b.onclick = () => { closeVoice(); reqSheet(b.dataset.req + '\n(이걸 버튼/빠른 기능으로 만들어 줘)'); }));
 }
@@ -1259,7 +1264,25 @@ window.onAppUpdated = (r, manual) => {
   if (r.updated) { toast(`새 화면 적용 (build ${r.build})${r.note ? ': ' + r.note : ''}`, 3500); setTimeout(() => location.reload(), 1200); }
   else if (manual) toast(r.error ? '업데이트 확인 실패: ' + r.error : `최신이에요 (build ${r.build})`, 3500);
 };
-window.onApkAvailable = (apk) => { DB.apk = apk; save(); badge(); };
+window.onApkAvailable = (apk) => { DB.apk = apk; save(); badge(); if (S.view === 'inbox') render(); };
+// 네이티브가 APK를 받아 검증까지 끝내면 호출. 버전마다 한 번만 설치를 권한다(마지막 '설치' 탭은 안드로이드가 받음).
+window.onApkState = (st, err) => {
+  if (st && st.versionCode) DB.apk = st;
+  save(); badge(); if (S.view === 'inbox') render();
+  if (err) return toast(err, 4500);
+  if (st && st.ready && !(DB.apkAsked || {})[st.versionCode] && !$$('.sheet').length) {
+    DB.apkAsked = Object.assign({}, DB.apkAsked, { [st.versionCode]: Date.now() }); save();
+    const sh = sheet('새 앱 버전 준비됨', `<div class="card" style="display:flex;flex-direction:column;gap:8px">
+      <b>${esc(st.versionName || '')} 받아 둠</b><div class="src">${esc(st.note || '앱 껍데기 업데이트')}</div>
+      <div class="src">설치를 누르면 안드로이드 설치 화면이 떠요. 처음 한 번은 '이 출처 허용'을 켜야 해요. 여행 기록은 그대로 남아요.</div>
+      <button class="btn pri full" id="apkGo">설치</button><button class="btn line full sm" id="apkLater">나중에 (할 일에 남겨 둠)</button></div>`);
+    $('#apkGo', sh).onclick = () => { sh.remove(); A.installApk(); };
+    $('#apkLater', sh).onclick = () => sh.remove();
+  }
+};
+// 이미 새 버전으로 설치됐으면 할 일에서 지운다
+if (A && DB.apk) { try { if (JSON.parse(A.info()).versionCode >= DB.apk.versionCode) { DB.apk = null; save(); } } catch (e) { } }
+if (A && A.apkState) { try { const st = JSON.parse(A.apkState()); if (st.versionCode) DB.apk = st; } catch (e) { } }
 window.onAppResume = () => { header(); research(false); syncReqs(); if (S.view === 'home') render(); };
 
 // 시작

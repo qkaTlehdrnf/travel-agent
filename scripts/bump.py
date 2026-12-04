@@ -29,7 +29,9 @@ if '--apk' in sys.argv:
     m = re.sub(r'versionCode="\d+"', f'versionCode="{code}"', m)
     m = re.sub(r'versionName="[^"]+"', f'versionName="{name}"', m)
     open(mp, 'w', encoding='utf-8').write(m)
+    # 앱이 직접 받아 가는 주소(공개 저장소 raw). 실제 파일·sha256 은 RELEASE=1 ./build.sh 가 채운다.
     v['apk'] = {'versionCode': code, 'versionName': name, 'note': v['note'],
-                'url': ''}
+                'url': f'https://raw.githubusercontent.com/qkatlehdrnf/travel-agent/main/releases/travel-agent-{name}.apk',
+                'sha256': '', 'size': 0}
 json.dump(v, open(vp, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
 print('build', v['build'], 'apk', v.get('apk', {}).get('versionCode'))

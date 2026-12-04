@@ -8,6 +8,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.Uri;
@@ -45,6 +46,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Locale;
 
@@ -66,6 +68,16 @@ public class MainActivity extends Activity {
     volatile boolean updating = false;
     ValueCallback<Uri[]> fileCb;
     volatile String pendingImport = null;
+    // 앱(APK) 자동 업데이트 상태
+    volatile JSONObject apkInfo = null;   // version.json 의 apk (지금보다 새 것일 때만)
+    volatile File apkFile = null;         // 받아서 검증까지 끝난 APK
+    volatile boolean apkDownloading = false;
+    boolean installAfterPermission = false;
+    boolean resumed = false;
+    static final long PERIODIC_MS = 30 * 60 * 1000L;
+    final Runnable periodic = new Runnable() {
+        public void run() { checkUpdate(false); ui.postDelayed(this, PERIODIC_MS); }
+    };
 
     @Override
     protected void onCreate(Bundle b) {
@@ -187,8 +199,24 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
         if (web != null) js("window.onAppResume&&onAppResume()");
         checkUpdate(false);
+        // 켜 둔 동안에도 30분마다 GitHub(Pages)의 version.json 확인
+        ui.removeCallbacks(periodic);
+        ui.postDelayed(periodic, PERIODIC_MS);
+        // '출처를 알 수 없는 앱 설치' 허용하고 돌아왔으면 바로 설치 화면으로
+        if (installAfterPermission) {
+            installAfterPermission = false;
+            if (canInstall()) startInstall();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        resumed = false;
+        ui.removeCallbacks(periodic);
+        super.onPause();
     }
 
     @Override
@@ -301,7 +329,12 @@ public class MainActivity extends Activity {
                     }
                     JSONObject apk = v.optJSONObject("apk");
                     if (apk != null && apk.optInt("versionCode", 0) > versionCode()) {
-                        js("window.onApkAvailable&&onApkAvailable(" + apk.toString() + ")");
+                        apkInfo = apk;
+                        js("window.onApkAvailable&&onApkAvailable(" + apkState() + ")");
+                        // 와이파이(무제한)면 미리 받아 둔다. 모바일 데이터면 사용자가 '받기'를 누를 때만.
+                        if (apk.optString("url", "").startsWith("https://") && isUnmetered()) downloadApk();
+                    } else {
+                        apkInfo = null;
                     }
                 } catch (Exception e) {
                     result = "{\"updated\":false,\"error\":" + JSONObject.quote(String.valueOf(e.getMessage())) + "}";
@@ -310,6 +343,121 @@ public class MainActivity extends Activity {
                 js("window.onAppUpdated&&onAppUpdated(" + result + "," + manual + ")");
             }
         }).start();
+    }
+
+    // ---------- 앱(APK) 업데이트: 받기 → 검증 → 설치 화면 ----------
+    File apkDir() { return new File(getCacheDir(), "apk"); }
+
+    boolean isUnmetered() {
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        return cm != null && cm.getActiveNetworkInfo() != null && cm.getActiveNetworkInfo().isConnected() && !cm.isActiveNetworkMetered();
+    }
+
+    String apkState() {
+        JSONObject a = apkInfo;
+        try {
+            JSONObject o = a == null ? new JSONObject() : new JSONObject(a.toString());
+            o.put("ready", apkFile != null && apkFile.isFile());
+            o.put("downloading", apkDownloading);
+            o.put("canInstall", canInstall());
+            o.put("native", true);
+            return o.toString();
+        } catch (Exception e) { return "{}"; }
+    }
+
+    static String sha256(File f) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        InputStream in = new FileInputStream(f);
+        byte[] buf = new byte[65536]; int n;
+        while ((n = in.read(buf)) > 0) md.update(buf, 0, n);
+        in.close();
+        StringBuilder sb = new StringBuilder();
+        for (byte x : md.digest()) sb.append(String.format("%02x", x & 0xff));
+        return sb.toString();
+    }
+
+    /** 받은 파일이 ①sha256 일치 ②이 앱과 같은 패키지 ③기대한 versionCode 인지 확인 */
+    String verifyApk(File f, JSONObject a) {
+        try {
+            String want = a.optString("sha256", "");
+            if (want.length() > 0 && !want.equalsIgnoreCase(sha256(f))) return "파일 검증 실패(sha256)";
+            PackageInfo pi = getPackageManager().getPackageArchiveInfo(f.getAbsolutePath(), 0);
+            if (pi == null) return "APK를 읽을 수 없어요";
+            if (!getPackageName().equals(pi.packageName)) return "다른 앱의 APK예요";
+            if (pi.versionCode <= versionCode()) return "이미 같은 버전 이상이에요";
+            return null;
+        } catch (Exception e) { return "검증 오류: " + e.getMessage(); }
+    }
+
+    void downloadApk() {
+        final JSONObject a = apkInfo;
+        if (a == null || apkDownloading) return;
+        final String url = a.optString("url", "");
+        if (!url.startsWith("https://")) { js("window.onApkState&&onApkState(" + apkState() + ",'받을 주소가 아직 없어요')"); return; }
+        final File out = new File(apkDir(), "travel-agent-" + a.optInt("versionCode") + ".apk");
+        if (apkFile != null && apkFile.equals(out) && out.isFile()) { js("window.onApkState&&onApkState(" + apkState() + ",null)"); return; }
+        apkDownloading = true;
+        new Thread(new Runnable() {
+            public void run() {
+                String err = null;
+                try {
+                    apkDir().mkdirs();
+                    if (!(out.isFile() && verifyApk(out, a) == null)) {
+                        File[] old = apkDir().listFiles();
+                        if (old != null) for (File o : old) o.delete();
+                        File part = new File(apkDir(), out.getName() + ".part");
+                        HttpURLConnection c = (HttpURLConnection) new URL(url + (url.contains("?") ? "&" : "?") + "v=" + a.optInt("versionCode")).openConnection();
+                        c.setConnectTimeout(8000); c.setReadTimeout(30000); c.setUseCaches(false);
+                        if (c.getResponseCode() != 200) throw new Exception("HTTP " + c.getResponseCode());
+                        InputStream in = c.getInputStream();
+                        FileOutputStream fo = new FileOutputStream(part);
+                        byte[] buf = new byte[65536]; int n;
+                        while ((n = in.read(buf)) > 0) fo.write(buf, 0, n);
+                        fo.close(); in.close();
+                        if (!part.renameTo(out)) throw new Exception("저장 실패");
+                        err = verifyApk(out, a);
+                        if (err != null) out.delete();
+                    }
+                } catch (Exception e) { err = "받기 실패: " + e.getMessage(); }
+                apkFile = err == null ? out : null;
+                apkDownloading = false;
+                js("window.onApkState&&onApkState(" + apkState() + "," + (err == null ? "null" : JSONObject.quote(err)) + ")");
+            }
+        }).start();
+    }
+
+    /** Android 8+ : 이 앱에 '출처를 알 수 없는 앱 설치' 권한이 있는지 (SDK 23으로 컴파일하므로 리플렉션) */
+    boolean canInstall() {
+        if (Build.VERSION.SDK_INT < 26) return true;
+        try {
+            Object r = PackageManager.class.getMethod("canRequestPackageInstalls").invoke(getPackageManager());
+            return Boolean.TRUE.equals(r);
+        } catch (Exception e) { return true; }
+    }
+
+    void installApk() {
+        if (apkFile == null || !apkFile.isFile()) { downloadApk(); return; }
+        if (!canInstall()) {
+            installAfterPermission = true;
+            try {
+                Intent i = new Intent("android.settings.MANAGE_UNKNOWN_APP_SOURCES", Uri.parse("package:" + getPackageName()));
+                startActivity(i);
+                Toast.makeText(this, "'이 출처 허용'을 켜고 돌아오면 바로 설치 화면이 떠요", Toast.LENGTH_LONG).show();
+            } catch (Exception e) { installAfterPermission = false; startInstall(); }
+            return;
+        }
+        startInstall();
+    }
+
+    void startInstall() {
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(ApkProvider.uriFor(apkFile), "application/vnd.android.package-archive");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Exception e) {
+            js("window.onApkState&&onApkState(" + apkState() + "," + JSONObject.quote("설치 화면을 열 수 없어요: " + e.getMessage()) + ")");
+        }
     }
 
     static void deleteRec(File f) {
@@ -388,10 +536,19 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public boolean isUnmetered() {
-            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-            return cm != null && cm.getActiveNetworkInfo() != null && cm.getActiveNetworkInfo().isConnected() && !cm.isActiveNetworkMetered();
-        }
+        public boolean isUnmetered() { return MainActivity.this.isUnmetered(); }
+
+        /** 앱 업데이트 상태(JSON). 새 버전 없으면 {} 에 가까운 값 */
+        @JavascriptInterface
+        public String apkState() { return MainActivity.this.apkState(); }
+
+        /** 모바일 데이터에서도 지금 받기 */
+        @JavascriptInterface
+        public void downloadApk() { MainActivity.this.downloadApk(); }
+
+        /** 받은 APK로 설치 화면 열기(마지막 '설치' 탭은 안드로이드가 사용자에게 받음) */
+        @JavascriptInterface
+        public void installApk() { ui.post(new Runnable() { public void run() { MainActivity.this.installApk(); } }); }
 
         @JavascriptInterface
         public void speak(String text) {

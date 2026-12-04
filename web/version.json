@@ -1,6 +1,6 @@
 {
- "build": 2,
- "note": "여행 계획 md/txt 가져오기·자유 메모·md 내보내기, 외부 AI API(Claude·OpenAI·Gemini·호환) 연결",
+ "build": 3,
+ "note": "앱이 GitHub 새 버전을 스스로 감지: 화면은 즉시, 앱(APK)은 와이파이에서 받아 검증 후 설치 권함",
  "files": [
   "app.js",
   "index.html",
@@ -15,9 +15,11 @@
   "style.css"
  ],
  "apk": {
-  "versionCode": 2,
-  "versionName": "0.1.1",
-  "note": "Claude 스레드에 올린 APK로 설치해 주세요 (파일 가져오기·공유 기능)",
-  "url": ""
+  "versionCode": 3,
+  "versionName": "0.1.2",
+  "note": "앱이 GitHub 새 버전을 스스로 감지: 화면은 즉시, 앱(APK)은 와이파이에서 받아 검증 후 설치 권함",
+  "url": "https://raw.githubusercontent.com/qkatlehdrnf/travel-agent/main/releases/travel-agent-0.1.2.apk",
+  "sha256": "ba339971e6567b3fd23547fd1045457cebe9ee30e817b6a5cbe530cafecea48f",
+  "size": 161461
  }
 }
