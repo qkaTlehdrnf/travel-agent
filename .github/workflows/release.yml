@@ -1,0 +1,27 @@
+name: APK 릴리스 (GitHub Releases)
+# web/version.json 의 apk.versionName 이 새로 오르면, 저장소에 커밋된 서명 APK(releases/)를
+# 그대로 GitHub Release 로 올린다. 빌드·서명은 build.sh 가 하므로 비밀값이 필요 없다.
+on:
+  push:
+    branches: [main]
+    paths: ['releases/**', 'web/version.json']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 새 버전이면 릴리스 만들기
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(jq -r '.apk.versionName // empty' web/version.json)
+          NOTE=$(jq -r '.apk.note // .note // ""' web/version.json)
+          SHA=$(jq -r '.apk.sha256 // ""' web/version.json)
+          F="releases/travel-agent-$V.apk"
+          if [ -z "$V" ] || [ ! -f "$F" ]; then echo "APK 없음: $F"; exit 0; fi
+          if gh release view "v$V" >/dev/null 2>&1; then echo "v$V 이미 있음"; exit 0; fi
+          printf '%s\n\nsha256: `%s`\n\n설치: 폰에서 아래 APK를 받아 열기. 이미 설치돼 있으면 앱이 와이파이에서 스스로 받아 설치 화면을 띄워요.\n' "$NOTE" "$SHA" > notes.md
+          gh release create "v$V" "$F" --title "여행 Agent $V" --notes-file notes.md --latest

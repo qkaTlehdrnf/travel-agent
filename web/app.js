@@ -13,8 +13,8 @@ const BUILD = window.__BUILD__ || 0;
 const KEY = 'ta.v1';
 const DEF = {
   trip: null, notes: [], legs: [], saved: [], done: {}, cache: {}, geo: {}, research: null, reqs: [], seenReq: {},
-  prefs: { repo: 'qkaTlehdrnf/travel-agent', ghToken: '', gkey: '', akey: '', model: 'claude-haiku-5-5', okey: '', omodel: 'gpt-4o-mini', gmkey: '', gmodel: 'gemini-2.5-flash', ckey: '', curl: '', cmodel: '', aiFirst: 'anthropic', tts: true, homeCC: 'KR', ccOverride: '' },
-  lastFix: null, apk: null,
+  prefs: { repo: 'qkaTlehdrnf/travel-agent', ghToken: '', gkey: '', akey: '', model: 'claude-haiku-5-5', okey: '', omodel: 'gpt-4o-mini', gmkey: '', gmodel: 'gemini-2.5-flash', ckey: '', curl: '', cmodel: '', aiFirst: 'anthropic', tts: true, autoNext: true, homeCC: 'KR', ccOverride: '' },
+  lastFix: null, apk: null, lastCheck: 0,
 };
 let DB;
 try { DB = Object.assign({}, DEF, JSON.parse(localStorage.getItem(KEY) || '{}')); DB.prefs = Object.assign({}, DEF.prefs, DB.prefs || {}); }
@@ -937,14 +937,14 @@ function reqSheet(prefill) {
       try {
         const j = await fetchJSON(`https://api.github.com/repos/${repo}/issues`, { method: 'POST', headers: { Authorization: 'Bearer ' + DB.prefs.ghToken, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' }, body: JSON.stringify({ title, body, labels: ['app-request'] }) });
         DB.reqs.unshift({ n: j.number, title, state: 'open', at: Date.now(), url: j.html_url }); save();
-        toast(`요청 #${j.number} 접수. Claude가 반영하면 할 일 탭에 알려 드려요`, 4000); $('#reqText', sh).value = ''; $('#reqList', sh).innerHTML = reqList();
+        toast(`요청 #${j.number} 접수. Claude가 반영하면 할 일 탭에 알려 드려요`, 4000); $('#reqText', sh).value = ''; $('#reqList', sh).innerHTML = reqList(); autoNext(sh);
       } catch (e) { toast('보내기 실패: ' + e.message, 5000); }
     } else {
       open(`https://github.com/${repo}/issues/new?labels=app-request&title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`);
       DB.reqs.unshift({ n: 0, title, state: 'draft', at: Date.now() }); save();
     }
   };
-  $('#updBtn', sh).onclick = () => { if (A) { A.checkUpdate(); toast('확인 중…'); } else location.reload(); };
+  $('#updBtn', sh).onclick = () => checkNow();
   syncReqs().then(() => { const el = $('#reqList', sh); if (el) { el.innerHTML = reqList(); bind(el); } const st = $('#reqSt', sh); if (st) st.textContent = '방금 갱신'; });
   bind(sh);
 }
@@ -974,7 +974,14 @@ function settingsSheet() {
   const p = DB.prefs;
   const info = A ? JSON.parse(A.info()) : { versionName: '브라우저', webBuild: BUILD };
   const sh = sheet('설정', `
+   <div class="card" style="display:flex;flex-direction:column;gap:8px">
+    <b>버전</b><div>앱 ${esc(info.versionName)} · 화면 build ${info.webBuild}</div>
+    <button class="btn pri full" id="s_upd">지금 업데이트 확인</button>
+    <div class="src" id="updSt">${updStatus()}</div>
+    <div class="src">화면은 재설치 없이 바뀐 파일만 받아 적용해요. 여행 기록·설정은 업데이트해도 그대로 남아요.</div>
+   </div>
    <div class="card" style="display:flex;flex-direction:column;gap:10px">
+    <div class="tg"><div><b>성공하면 자동으로 다음 단계</b><div class="src">요청 보내기처럼 잘 끝난 작업은 1초쯤 결과를 보여 주고 창을 닫아요. 실패하거나 확인할 일은 기다려요</div></div><button class="sw" id="s_auto" aria-pressed="${p.autoNext}"></button></div>
     <div class="tg"><div><b>음성 답변</b><div class="src">말로 물으면 답을 읽어 줘요</div></div><button class="sw" id="s_tts" aria-pressed="${p.tts}"></button></div>
     <label class="f">나라 고정 (비우면 위치로 자동)<select id="s_cc">${['', ...P.list].map((c) => `<option value="${c}" ${p.ccOverride === c ? 'selected' : ''}>${c ? P.countryName(c) + ' · ' + P.mapName(c) : '자동 (지금: ' + P.countryName(S.cc) + ')'}</option>`).join('')}</select></label>
    </div>
@@ -995,7 +1002,7 @@ function settingsSheet() {
    </div>
    <button class="btn line" id="s_trip">여행 정보 수정 (목적·기간·도시·취향)</button>
    <div class="grid2"><button class="btn line" id="s_imp">계획 가져오기 (md/txt)</button><button class="btn line" id="s_notes">데이터·md 내보내기</button></div>
-   <div class="card" style="display:flex;flex-direction:column;gap:8px"><b>백업</b><div class="grid2"><button class="btn" id="s_exp">내보내기</button><button class="btn" id="s_imp">가져오기</button></div></div>
+   <div class="card" style="display:flex;flex-direction:column;gap:8px"><b>백업</b><div class="grid2"><button class="btn" id="s_exp">내보내기</button><button class="btn" id="s_bimp">가져오기</button></div></div>
    <div class="src">앱 ${esc(info.versionName)} · 화면 build ${info.webBuild}</div>`);
   const readAI = () => { const g = (id) => $('#' + id, sh).value.trim(); p.gkey = g('s_gkey'); p.akey = g('s_akey'); p.model = g('s_model') || DEF.prefs.model; p.okey = g('s_okey'); p.omodel = g('s_omodel') || DEF.prefs.omodel; p.gmkey = g('s_gmkey'); p.gmodel = g('s_gmodel') || DEF.prefs.gmodel; p.curl = g('s_curl'); p.ckey = g('s_ckey'); p.cmodel = g('s_cmodel'); p.aiFirst = g('s_first'); };
   $('#s_test', sh).onclick = async () => {
@@ -1008,6 +1015,8 @@ function settingsSheet() {
   $('#s_trip', sh).onclick = () => { sh.remove(); tripSheet(false); };
   $('#s_imp', sh).onclick = () => { sh.remove(); importSheet(false); };
   $('#s_notes', sh).onclick = () => { sh.remove(); notesView(); };
+  $('#s_upd', sh).onclick = () => checkNow();
+  $('#s_auto', sh).onclick = (e) => { p.autoNext = !p.autoNext; e.currentTarget.setAttribute('aria-pressed', p.autoNext); save(); };
   $('#s_tts', sh).onclick = (e) => { p.tts = !p.tts; e.currentTarget.setAttribute('aria-pressed', p.tts); save(); };
   $('#s_save', sh).onclick = () => {
     readAI();
@@ -1015,7 +1024,7 @@ function settingsSheet() {
     S.cc = null; save(); whereAmI(); toast('저장했어요'); sh.remove(); render();
   };
   $('#s_exp', sh).onclick = () => { const data = JSON.stringify(Object.assign({}, DB, { cache: {} })); if (A) { const r = A.saveDownload('travel-agent-backup.json', data, 'application/json'); toast(r === 'ok' ? 'Download 폴더에 저장했어요' : r); } else { navigator.clipboard.writeText(data); toast('복사했어요'); } };
-  $('#s_imp', sh).onclick = () => { const s = prompt('백업 내용을 붙여넣으세요'); if (!s) return; try { DB = Object.assign({}, DEF, JSON.parse(s)); save(); toast('가져왔어요'); sh.remove(); render(); } catch (e) { toast('형식이 맞지 않아요'); } };
+  $('#s_bimp', sh).onclick = () => { const s = prompt('백업 내용을 붙여넣으세요'); if (!s) return; try { DB = Object.assign({}, DEF, JSON.parse(s)); save(); toast('가져왔어요'); sh.remove(); render(); } catch (e) { toast('형식이 맞지 않아요'); } };
 }
 
 /* ---------------- Claude (선택, 느린 경로) ---------------- */
@@ -1184,11 +1193,25 @@ function sheet(title, html) {
   const el = document.createElement('div'); el.className = 'sheet';
   el.innerHTML = `<div class="sh"><b>${esc(title)}</b><button class="btn sm" data-close>닫기</button></div><div class="sb">${html}</div>`;
   $('[data-close]', el).onclick = () => el.remove();
+  // 쓰기 칸은 크게 키울 수 있게
+  $$('textarea', el).forEach((ta) => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'btn sm line grow'; b.textContent = '크게';
+    b.onclick = () => { const big = ta.classList.toggle('big'); b.textContent = big ? '작게' : '크게'; ta.focus(); };
+    ta.insertAdjacentElement('afterend', b);
+  });
   $('#app').appendChild(el); return el;
+}
+// 성공한 작업 뒤: 약 1초 결과를 보여 준 뒤 자동으로 창을 닫는다(설정에서 끌 수 있음)
+function autoNext(sh, then) {
+  if (!DB.prefs.autoNext) return;
+  setTimeout(() => { if (sh && sh.isConnected) sh.remove(); if (then) then(); }, 1000);
 }
 
 /* ---------------- 렌더 / 이벤트 ---------------- */
-function go(v) { S.view = v; render(); }
+const HIST = [];
+function go(v, back) { if (!back && v !== S.view) { HIST.push(S.view); if (HIST.length > 30) HIST.shift(); } S.view = v; render(); }
+// 뒤로: 방금 보던 화면으로 돌아간다(없으면 홈)
+function goBack() { while (HIST.length) { const v = HIST.pop(); if (v !== S.view && (v !== 'result' || S.res)) { go(v, true); return true; } } if (S.view !== 'home') { go('home', true); return true; } return false; }
 function render() {
   const sc = $('#screen');
   if (map && S.view !== 'result') { map.remove(); map = null; }
@@ -1252,17 +1275,58 @@ $('#reqBtn').onclick = () => reqSheet();
 $('#setBtn').onclick = settingsSheet;
 $$('.tab').forEach((tb) => (tb.onclick = () => go(tb.dataset.tab)));
 
+/* ---------------- 업데이트: 진행 표시 · 완료 팝업 ---------------- */
+let updBusy = false;
+function updStatus() { return updBusy ? '확인 중…' : DB.lastCheck ? `마지막 확인 ${hm(new Date(DB.lastCheck))}` : '아직 확인 안 함'; }
+function setUpdSt(m) { const el = $('#updSt'); if (el) el.textContent = m; }
+function banner(m) { let el = $('#updBanner'); if (!el) { el = document.createElement('div'); el.id = 'updBanner'; el.className = 'updbanner'; el.setAttribute('role', 'status'); $('#app').appendChild(el); } el.textContent = m; return el; }
+function applyingUpdate(build, note) {
+  try { localStorage.setItem('ta.updNote', note || ''); } catch (e) { }
+  banner(`새 화면 build ${build} 받음 · 적용 중…`); setUpdSt('적용 중…');
+}
+function checkNow() {
+  if (updBusy) return; updBusy = true; setUpdSt('확인 중…');
+  const b = banner('업데이트 확인 중…'); setTimeout(() => { if (!/적용/.test(b.textContent)) b.remove(); }, 2500);
+  if (A) { A.checkUpdate(); return; }
+  webCheck(true);
+}
+// 브라우저(PWA)는 version.json 을 직접 확인. 앱(WebView)은 네이티브가 실행·복귀 때와 30분마다 확인한다.
+async function webCheck(manual) {
+  try {
+    const v = await fetchJSON('version.json?t=' + Date.now(), { cache: 'no-store' }, 6000);
+    window.onAppUpdated(v.build > BUILD ? { updated: true, build: v.build, note: v.note } : { updated: false, build: BUILD }, manual);
+  } catch (e) { window.onAppUpdated({ updated: false, error: navigator.onLine === false ? '오프라인' : e.message }, manual); }
+}
+// 업데이트가 적용된 뒤 처음 열릴 때 반드시 완료 팝업을 띄운다(직접 닫을 때까지 유지).
+function updateDonePopup() {
+  let apkName = ''; try { apkName = A ? JSON.parse(A.info()).versionName : ''; } catch (e) { }
+  let last = null; try { last = JSON.parse(localStorage.getItem('ta.ver') || 'null'); } catch (e) { }
+  try { localStorage.setItem('ta.ver', JSON.stringify({ build: BUILD, apk: apkName })); } catch (e) { }
+  const lines = [];
+  if (!last) { if (!DB.trip && !DB.legs.length) return; lines.push(`화면 build ${BUILD}`); }
+  else {
+    if (BUILD > (last.build || 0)) lines.push(`화면 build ${last.build} → ${BUILD}`);
+    if (A && last.apk && last.apk !== apkName) lines.push(`앱 ${last.apk} → ${apkName}`);
+  }
+  if (!lines.length) return;
+  const stored = localStorage.getItem('ta.updNote'); try { localStorage.removeItem('ta.updNote'); } catch (e) { }
+  const el = document.createElement('div'); el.className = 'modal'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', '업데이트 완료');
+  el.innerHTML = `<div class="mbox"><b style="font-size:17px">업데이트 완료</b><div class="num">${lines.map(esc).join('<br>')}</div><div class="src" id="updNote">${esc(stored || '')}</div><div class="src">여행 기록·설정은 그대로예요.</div><button class="btn pri full" id="updOk">확인</button></div>`;
+  $('#app').appendChild(el); $('#updOk', el).onclick = () => el.remove();
+  if (!stored) fetchJSON('version.json', {}, 4000).then((v) => { const n = $('#updNote', el); if (n && v.note) n.textContent = v.note; }).catch(() => { });
+}
+
 // 네이티브 → 웹 콜백
 window.onBack = () => {
   const sh = $$('.sheet'); if (sh.length) { sh[sh.length - 1].remove(); return true; }
   if (vEl) { closeVoice(); return true; }
-  if (S.view === 'xfer') { go('move'); return true; }
-  if (S.view !== 'home') { go('home'); return true; }
-  return false;
+  return goBack();
 };
 window.onAppUpdated = (r, manual) => {
-  if (r.updated) { toast(`새 화면 적용 (build ${r.build})${r.note ? ': ' + r.note : ''}`, 3500); setTimeout(() => location.reload(), 1200); }
-  else if (manual) toast(r.error ? '업데이트 확인 실패: ' + r.error : `최신이에요 (build ${r.build})`, 3500);
+  if (!r.error) { DB.lastCheck = Date.now(); save(); }
+  if (r.updated) { applyingUpdate(r.build, r.note); setTimeout(() => location.reload(), 700); return; }
+  updBusy = false; const ub = $('#updBanner'); if (ub) ub.remove(); const m = r.error ? '확인 실패: ' + r.error : `최신이에요 (build ${r.build || BUILD})`; setUpdSt(m);
+  if (manual) toast(m, 3500);
 };
 window.onApkAvailable = (apk) => { DB.apk = apk; save(); badge(); if (S.view === 'inbox') render(); };
 // 네이티브가 APK를 받아 검증까지 끝내면 호출. 버전마다 한 번만 설치를 권한다(마지막 '설치' 탭은 안드로이드가 받음).
@@ -1288,6 +1352,11 @@ window.onAppResume = () => { header(); research(false); syncReqs(); if (S.view =
 // 시작
 setInterval(header, 30000);
 whereAmI(); render(); watch();
+updateDonePopup();
+if (!A) {
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
+  webCheck(false); setInterval(() => webCheck(false), 30 * 60e3);
+}
 if (!DB.trip) setTimeout(() => importSheet(true), 300);
 if (A && A.takeImport) { const tx = A.takeImport(); if (tx) setTimeout(() => window.onImportText(tx), 400); }
 locate(120000).then(async (f) => { if (f) { S.here = f; await whereAmI(); } research(false); });

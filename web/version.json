@@ -1,8 +1,9 @@
 {
- "build": 3,
- "note": "앱이 GitHub 새 버전을 스스로 감지: 화면은 즉시, 앱(APK)은 와이파이에서 받아 검증 후 설치 권함",
+ "build": 4,
+ "note": "공통 요구사항 반영: 업데이트 진행 표시·완료 팝업, 설정에 지금 업데이트 확인, 뒤로 가기=방금 본 화면, 쓰기 칸 크게, 성공 시 자동 닫기, 웹 설치(PWA)·오프라인",
  "files": [
   "app.js",
+  "icon.svg",
   "index.html",
   "lib/images/layers-2x.png",
   "lib/images/layers.png",
@@ -11,8 +12,10 @@
   "lib/images/marker-shadow.png",
   "lib/leaflet.css",
   "lib/leaflet.js",
+  "manifest.webmanifest",
   "packs.js",
-  "style.css"
+  "style.css",
+  "sw.js"
  ],
  "apk": {
   "versionCode": 3,
