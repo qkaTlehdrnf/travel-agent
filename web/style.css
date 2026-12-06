@@ -152,3 +152,9 @@ label.f{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--
 .leaflet-container{font:inherit}
 .mk{width:22px;height:22px;border-radius:50%;background:var(--accent);color:#fff;font:600 11px/22px var(--f-data);text-align:center;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.3)}
 .mk.me{background:#1d4ed8;width:16px;height:16px;line-height:16px}
+/* 쓰기 칸 크게 · 업데이트 진행 배너 · 완료 팝업 */
+textarea.big{min-height:62vh}
+.btn.grow{align-self:flex-end;margin-top:4px}
+.updbanner{position:absolute;left:0;right:0;top:0;z-index:70;background:var(--accent);color:var(--accent-ink);font-size:13px;font-weight:600;text-align:center;padding:6px 10px}
+.modal{position:absolute;inset:0;z-index:80;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:24px}
+.modal .mbox{background:var(--surface);color:var(--ink);border-radius:16px;padding:18px;display:flex;flex-direction:column;gap:10px;width:100%;max-width:360px;box-shadow:0 10px 30px rgba(0,0,0,.3)}

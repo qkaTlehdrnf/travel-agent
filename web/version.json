@@ -1,8 +1,9 @@
 {
- "build": 3,
- "note": "앱이 GitHub 새 버전을 스스로 감지: 화면은 즉시, 앱(APK)은 와이파이에서 받아 검증 후 설치 권함",
+ "build": 5,
+ "note": "계획 가져오기를 AI가 읽도록: 형식 상관없이 AI가 구조화, 키 없거나 실패하면 규칙 변환",
  "files": [
   "app.js",
+  "icon.svg",
   "index.html",
   "lib/images/layers-2x.png",
   "lib/images/layers.png",
@@ -11,8 +12,10 @@
   "lib/images/marker-shadow.png",
   "lib/leaflet.css",
   "lib/leaflet.js",
+  "manifest.webmanifest",
   "packs.js",
-  "style.css"
+  "style.css",
+  "sw.js"
  ],
  "apk": {
   "versionCode": 3,

@@ -13,8 +13,8 @@ const BUILD = window.__BUILD__ || 0;
 const KEY = 'ta.v1';
 const DEF = {
   trip: null, notes: [], legs: [], saved: [], done: {}, cache: {}, geo: {}, research: null, reqs: [], seenReq: {},
-  prefs: { repo: 'qkaTlehdrnf/travel-agent', ghToken: '', gkey: '', akey: '', model: 'claude-haiku-5-5', okey: '', omodel: 'gpt-4o-mini', gmkey: '', gmodel: 'gemini-2.5-flash', ckey: '', curl: '', cmodel: '', aiFirst: 'anthropic', tts: true, homeCC: 'KR', ccOverride: '' },
-  lastFix: null, apk: null,
+  prefs: { repo: 'qkaTlehdrnf/travel-agent', ghToken: '', gkey: '', akey: '', model: 'claude-haiku-5-5', okey: '', omodel: 'gpt-4o-mini', gmkey: '', gmodel: 'gemini-2.5-flash', ckey: '', curl: '', cmodel: '', aiFirst: 'anthropic', tts: true, autoNext: true, homeCC: 'KR', ccOverride: '' },
+  lastFix: null, apk: null, lastCheck: 0,
 };
 let DB;
 try { DB = Object.assign({}, DEF, JSON.parse(localStorage.getItem(KEY) || '{}')); DB.prefs = Object.assign({}, DEF.prefs, DB.prefs || {}); }
@@ -275,7 +275,7 @@ function tripCtx() {
    데이터셋 = 스케줄 형식(trip 기본정보·도시·이동 구간·숙소·규칙) + 형식에 안 맞는 건 자유 메모(notes, 원문 그대로). */
 const DATE_RE = /(?:(20\d{2})[-./]\s*)?(\d{1,2})\s*(?:[\/.]|월)\s*(\d{1,2})\s*일?/;
 const TIME_RE = /\b([01]?\d|2[0-3]):([0-5]\d)\b/g;
-const TRAIN_RE = /\b(ICE|ICN|IC|IR|EC|EN|RJX|RJ|TGV|FR|FA|FB|RV|RE|NJ|Italo|ITA|OUIGO|AVE|KTX|SRT|ITX|S\d+|[A-Z]{2}\s?\d{2,4})\s?(\d{1,5})?\b/;
+const TRAIN_RE = /\b(ICE|ICN|IC|IR|EC|EN|RJX|RJ|TGV|FR|FA|FB|RV|RE|NJ|Italo|ITA|OUIGO|AVE|KTX|SRT|ITX|S\d+|[A-Z]{2}\s?\d{2,4})\s?(\d{1,5}(?![:\d]))?\b/;
 const PLAT_RE = /(Gleis|Binario|Voie|Bahnsteig|Spoor|Vía|Platform|Track|플랫폼|승강장|타는\s*곳|게이트|Gate)\s*([A-Z]?\d{1,3}[A-Z]?)|(\d{1,2})\s*번\s*(?:승강장|플랫폼|홈)/i;
 function ymd(y, m, d) { return `${y}-${pad(m)}-${pad(d)}`; }
 function importText(raw) {
@@ -290,10 +290,10 @@ function importText(raw) {
   const pm = head.match(/(20\d{2})[-./](\d{1,2})[-./](\d{1,2})\s*[~–-]\s*(?:(20\d{2})[-./])?(\d{1,2})[-./](\d{1,2})/);
   if (pm) { T.start = ymd(pm[1], pm[2], pm[3]); T.end = ymd(pm[4] || pm[1], pm[5], pm[6]); }
   const pur = head.match(/신혼여행|가족\s*여행|출장|혼자|친구/); if (pur) T.purpose = pur[0].replace(/\s/g, '') === '가족여행' ? '가족' : pur[0];
-  const who = head.match(/\(([^)]*[·,&][^)]*)\)/); if (who) T.who = who[1];
+  const who = head.match(/\(([^)]*[·,&][^)]*)\)/); if (who && !/(hotel|room|호텔|suite|inn)/i.test(who[1])) T.who = who[1];
   const tl = lines.find((l) => /^#\s/.test(l)); if (tl) T.title = tl.replace(/^#\s*/, '').trim();
   for (let i = 0; i < lines.length; i++) {
-    const l = lines[i]; const tx = l.replace(/^\s*(?:[-*+]|\d+\.)\s+/, '').trim();
+    const l = lines[i]; const tx = l.replace(/^\s*(?:[-*+]|\d+\.)\s+/, '').replace(/\*\*|__/g, '').trim();
     if (/^#{1,6}\s/.test(l)) {
       flushNote(); section = l.replace(/^#+\s*/, '').trim();
       inRules = /원칙|규칙|요청|rule/i.test(section);
@@ -312,14 +312,23 @@ function importText(raw) {
     const dm = tx.match(/^(?:(20\d{2})[-./])?(\d{1,2})[\/.](\d{1,2})\b/); if (dm) curDate = ymd(dm[1] || yearHint, dm[2], dm[3]);
     // 도시 줄: "Zürich 11/8-11/9"
     if (/^[^\d:]{2,40}\s+\(?\d{1,2}[\/.]\d{1,2}\s*[-~–]\s*(\d{1,2}[\/.])?\d{1,2}\)?$/.test(tx)) { T.cities.push(...parseCities(tx, +yearHint)); continue; }
+    // 기간 줄: "12/7 ~ 12/31: 쑤저우 출장 25일"
+    const pr = tx.match(/^(?:(20\d{2})[-./])?(\d{1,2})[\/.](\d{1,2})\s*[~–-]\s*(?:(\d{1,2})[\/.])?(\d{1,2})\s*[:：]?\s*(.*)$/);
+    if (pr && !T.start) {
+      T.start = ymd(pr[1] || yearHint, pr[2], pr[3]); const em = pr[4] || pr[2];
+      T.end = ymd(+em < +pr[2] ? +(pr[1] || yearHint) + 1 : pr[1] || yearHint, em, pr[5]);
+      const pp = pr[6].match(/신혼여행|출장|가족|혼자|친구/); if (pp && !T.purpose) T.purpose = pp[0];
+      noteBuf.push(l); continue;
+    }
+    const hasLeg = /(→|->|⇒|➜|=>)/.test(tx) && (tx.match(TIME_RE) || []).length >= 1; TIME_RE.lastIndex = 0;
     // 숙소
-    if (/(호텔|Hotel|숙소|Airbnb|에어비앤비|호스텔|Hostel|B&B|체크인)/i.test(tx) && !TIME_RE.test(tx.replace(/체크인\s*\d/, ''))) { TIME_RE.lastIndex = 0; T.lodging += (T.lodging ? '\n' : '') + tx.replace(/^(숙소|호텔)\s*[:：]\s*/, ''); continue; }
+    if (!hasLeg && /(호텔|Hotel|숙소|Airbnb|에어비앤비|호스텔|Hostel|B&B|체크인)/i.test(tx) && !TIME_RE.test(tx.replace(/체크인\s*\d/, ''))) { TIME_RE.lastIndex = 0; T.lodging += (T.lodging ? '\n' : '') + tx.replace(/^(숙소|호텔)\s*[:：]\s*/, ''); continue; }
     TIME_RE.lastIndex = 0;
     // 이동 구간: 시각 2개 + 화살표/출발·도착
     const times = [...tx.matchAll(TIME_RE)].map((m) => `${pad(m[1])}:${m[2]}`);
     const arrow = tx.split(/\s*(?:→|->|⇒|➜|=>)\s*/);
     if (times.length >= 1 && arrow.length >= 2 && curDate) {
-      const clean = (x) => x.replace(TIME_RE, '').replace(PLAT_RE, '').replace(TRAIN_RE, '').replace(/[()\[\]·,]/g, ' ').replace(/(출발|도착|발|착|탑승)/g, '').replace(/\s+/g, ' ').trim();
+      const clean = (x) => x.replace(/^.*[:：]\s+/, '').replace(TIME_RE, '').replace(PLAT_RE, '').replace(TRAIN_RE, '').replace(/[()\[\]·,]/g, ' ').replace(/(출발|도착|발|착|탑승)/g, '').replace(/\s+/g, ' ').trim();
       const tr = tx.match(TRAIN_RE); const plats = [...arrow[0].matchAll(new RegExp(PLAT_RE.source, 'gi'))]; const plats2 = [...arrow[arrow.length - 1].matchAll(new RegExp(PLAT_RE.source, 'gi'))];
       const cls = (tx.match(/([12])\s*등석|([12])(?:st|nd)\s*class/i) || []);
       const zone = (tx.match(/([A-F])\s*구역|Sektor\s*([A-F])|zone\s*([A-F])/i) || []);
@@ -367,6 +376,50 @@ function exportMd() {
   for (const n of DB.notes || []) md += `## ${n.section}\n${n.text}\n\n`;
   return md.trim() + '\n';
 }
+/** AI가 자유 형식 계획을 읽어 importText 와 같은 형태로 돌려준다. */
+const IMPORT_SYS = '너는 여행·출장 계획 텍스트를 앱 데이터(JSON)로 옮기는 변환기다. JSON 객체 하나만 출력한다. 설명·코드블록 금지.';
+async function importAI(raw) {
+  const now = new Date();
+  const prompt = `오늘은 ${today()} (${['일', '월', '화', '수', '목', '금', '토'][now.getDay()]})이다. 연도가 없는 날짜는 오늘 기준으로 가장 가까운 해로 정한다(오늘보다 2달 넘게 지난 날짜면 다음 해).
+아래 계획을 이 JSON으로 옮겨라:
+{"trip":{"title":"","purpose":"신혼여행|가족|친구|혼자|출장|기타","who":"","start":"YYYY-MM-DD","end":"YYYY-MM-DD","cities":[{"name":"도시 이름(원문 표기)","from":"YYYY-MM-DD","to":"YYYY-MM-DD"}],"lodging":"숙소 이름(+방 종류·주소), 여러 곳이면 줄바꿈","like":"","avoid":"","budget":"가성비|보통|고급|","pace":"","rules":["사용자가 지켜 달라고 한 규칙·원칙"]},
+"legs":[{"mode":"flight|train|bus|metro|ferry|booking","no":"편명·열차번호 또는 예약 이름","from":"","to":"","dep":"YYYY-MM-DDTHH:MM","arr":"YYYY-MM-DDTHH:MM 또는 빈 문자열","depPlat":"","depZone":"","arrPlat":"","cls":"","ticket":"","note":"","cc":"출발지 ISO 국가코드 2자리"}],
+"notes":[{"section":"","text":""}]}
+규칙:
+- 시각은 모두 그 장소의 현지 시각 그대로. 다음 날 도착이면 arr 날짜를 다음 날로.
+- 비행·기차·버스 같은 이동은 mode를 맞추고 from/to에 원문 지명(공항·역 이름)을 쓴다.
+- 이동이 아니어도 시각이 정해진 일(호텔 체크인·체크아웃, 회의, 식당·투어 예약, 납부·마감)은 mode "booking", no에 짧은 이름, dep에 그 시각.
+- 기간이 적힌 줄(예: "12/7 ~ 12/31 쑤저우 출장")은 trip.start/end, purpose, cities에 반영한다.
+- 원문에 없는 값은 빈 문자열. 지어내지 않는다(편명·승강장·시각 추측 금지).
+- 위 칸에 다 들어가지 않는 내용(할 일, 준비물, 메모, 시각 없는 일정, 연락처 등)은 하나도 빠뜨리지 말고 notes에 원문 그대로 넣는다. section은 그 내용의 날짜나 제목.
+
+계획:
+${raw.slice(0, 30000)}`;
+  const o = await claude(prompt, { json: true, sys: IMPORT_SYS, max: 8000, ms: 120000 });
+  const m = o.match(/\{[\s\S]*\}/); if (!m) throw new Error('AI 답이 JSON이 아니에요');
+  return normImport(JSON.parse(m[0]));
+}
+/** AI 결과를 앱 형식으로 다듬기(날짜 검사, 빠진 칸 채우기) */
+function normImport(j) {
+  const D = /^\d{4}-\d{2}-\d{2}$/, DT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
+  const str = (v) => (v == null ? '' : String(v)).trim();
+  const T0 = j.trip || {};
+  const T = { purpose: str(T0.purpose), who: str(T0.who), start: D.test(str(T0.start)) ? str(T0.start) : '', end: D.test(str(T0.end)) ? str(T0.end) : '', cities: [], lodging: Array.isArray(T0.lodging) ? T0.lodging.map(str).join('\n') : str(T0.lodging), like: str(T0.like), avoid: str(T0.avoid), budget: ['가성비', '보통', '고급'].includes(str(T0.budget)) ? str(T0.budget) : '', pace: str(T0.pace), rules: (T0.rules || []).map(str).filter(Boolean), title: str(T0.title) };
+  if (!PURPOSES.includes(T.purpose)) T.purpose = T.purpose ? '기타' : '';
+  const md = (x) => x ? `${+x.slice(5, 7)}/${+x.slice(8, 10)}` : '';
+  T.cities = (T0.cities || []).filter((c) => c && str(c.name)).map((c) => { const from = D.test(str(c.from)) ? str(c.from) : '', to = D.test(str(c.to)) ? str(c.to) : from; return { name: str(c.name), from, to, line: `${str(c.name)}${from ? ` ${md(from)}-${md(to)}` : ''}` }; });
+  if (!T.start && T.cities.length) { T.start = T.cities[0].from; T.end = T.cities[T.cities.length - 1].to; }
+  const legs = (j.legs || []).filter((x) => x && DT.test(str(x.dep))).map((x, i) => {
+    const l = {}; for (const k of ['mode', 'no', 'from', 'to', 'dep', 'arr', 'depPlat', 'depZone', 'arrPlat', 'cls', 'ticket', 'note', 'cc']) l[k] = str(x[k]);
+    if (!MODE[l.mode]) l.mode = l.from && l.to ? 'train' : 'booking';
+    if (!DT.test(l.arr)) l.arr = '';
+    l.cc = /^[A-Za-z]{2}$/.test(l.cc) ? l.cc.toUpperCase() : '';
+    l.id = 'imp' + hash(l.dep + l.no + l.from + l.to) + i; l.region = 'de'; l.src = 'AI';
+    return l;
+  });
+  const notes = (j.notes || []).filter((n) => n && str(n.text)).map((n) => ({ section: str(n.section) || '메모', text: str(n.text) }));
+  return { trip: T, legs, notes, stats: { legs: legs.filter((x) => x.mode !== 'booking').length, bookings: legs.filter((x) => x.mode === 'booking').length, cities: T.cities.length, lodging: T.lodging ? T.lodging.split('\n').filter(Boolean).length : 0, rules: T.rules.length, notes: notes.length } };
+}
 function importSheet(first) {
   const sh = sheet(first ? '여행 계획부터 넣어 주세요' : '여행 계획 가져오기', `
    ${first ? '<div class="card"><b>텍스트나 md 파일로 한 번에 넣어요.</b><div class="src">노션·메모장에 쓴 계획을 그대로 올리면 일정(이동·숙소·도시)은 앱 형식으로 바꾸고, 형식에 안 맞는 내용은 자유 메모로 원문 그대로 보관해요.</div></div>' : ''}
@@ -374,30 +427,36 @@ function importSheet(first) {
     <button class="btn pri full" id="i_file">파일 고르기 (.md / .txt)</button>
     <input type="file" id="i_input" accept=".md,.txt,.markdown,text/plain,text/markdown" hidden>
     <label class="f">또는 붙여넣기<textarea id="i_text" placeholder="# 스위스·이탈리아 신혼여행&#10;_2026-11-08 ~ 11-20 신혼여행 (원중·홍우)_&#10;&#10;## 도시&#10;- Zürich 11/8-11/9&#10;- Interlaken 11/9-11/11&#10;&#10;### 11/9&#10;- IC 8 Zürich HB (Gleis 31) 12:56 → Bern (Gleis 7) 13:58 · 2등석 · Saver Day Pass&#10;- IC 61 Bern (Gleis 4) 14:04 → Interlaken Ost 14:56 · B 구역 · 주의: Interlaken West에서 내리지 말 것&#10;- 숙소: Hotel Alpenblick Interlaken"></textarea></label>
-    <button class="btn full" id="i_parse">변환해서 미리 보기</button>
-    ${hasAI() ? '<label class="tg"><span class="src">형식이 제각각이면 AI로 더 정확히 변환 (느림)</span><input type="checkbox" id="i_llm" style="width:auto"></label>' : ''}
+    <button class="btn full" id="i_parse">${hasAI() ? 'AI가 읽어서 미리 보기' : '변환해서 미리 보기'}</button>
+    <div id="i_ai"></div>
    </div>
    <div id="i_prev"></div>
    <div class="grid2"><button class="btn line" id="i_form">직접 입력</button><button class="btn line" id="i_skip">${first ? '나중에' : '닫기'}</button></div>`);
   const prev = $('#i_prev', sh);
+  const aiBox = () => {
+    const el = $('#i_ai', sh);
+    if (hasAI()) { el.innerHTML = `<div class="src">형식 상관없이 AI(${esc(AIS[aiOrder()[0]].name)})가 읽어요. 실패하거나 오프라인이면 규칙 변환으로 대신해요.</div>`; $('#i_parse', sh).textContent = 'AI가 읽어서 미리 보기'; return; }
+    el.innerHTML = `<div class="note warn" style="display:flex;flex-direction:column;gap:6px"><span>AI 키가 없어서 지금은 규칙으로만 읽어요(자유 형식은 잘 못 읽어요). Claude 키를 넣으면 AI가 읽어요.</span>
+      <input id="i_akey" placeholder="sk-ant-… (Claude API 키)" autocomplete="off"><div class="grid2"><button class="btn sm" id="i_keysave">키 저장</button><button class="btn line sm" id="i_keyget">키 받는 곳</button></div><span class="src">OpenAI·Gemini 키는 설정에서 넣을 수 있어요. 키는 이 폰에만 저장돼요.</span></div>`;
+    $('#i_keysave', sh).onclick = () => { const k = $('#i_akey', sh).value.trim(); if (!/^sk-/.test(k)) return toast('sk- 로 시작하는 키를 넣어 주세요'); DB.prefs.akey = k; DB.prefs.aiFirst = 'anthropic'; save(); toast('키를 저장했어요'); aiBox(); if ($('#i_text', sh).value.trim()) run(); };
+    $('#i_keyget', sh).onclick = () => open('https://console.anthropic.com/settings/keys');
+  };
+  aiBox();
   $('#i_file', sh).onclick = () => $('#i_input', sh).click();
   $('#i_input', sh).onchange = (e) => { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => { $('#i_text', sh).value = r.result; run(); }; r.readAsText(f, 'utf-8'); };
   $('#i_form', sh).onclick = () => { sh.remove(); tripSheet(first); };
   $('#i_skip', sh).onclick = () => { if (first && !DB.trip) { DB.trip = { skipped: true }; save(); render(); } sh.remove(); };
   async function run() {
     const raw = $('#i_text', sh).value; if (!raw.trim()) return toast('내용이 없어요');
-    let res = importText(raw);
-    const llm = $('#i_llm', sh);
-    if (llm && llm.checked) {
-      prev.innerHTML = '<div class="card"><div class="skel"></div><div class="src" style="margin-top:6px">AI가 변환 중…</div></div>';
-      try {
-        const o = await claude(`아래 여행 텍스트를 이 JSON 하나로만 변환해. {"trip":{"title","purpose","who","start","end"(YYYY-MM-DD),"cities":[{"name","from","to","line"}],"lodging"(줄바꿈 구분),"like","avoid","budget"(가성비|보통|고급),"pace","rules":[문자열]},"legs":[{"mode"(train|bus|flight|metro|ferry|booking),"no","from","to","dep","arr"(YYYY-MM-DDTHH:MM 현지),"depPlat","depZone","arrPlat","cls","ticket","note","cc"}],"notes":[{"section","text"}]}. 스케줄 형식에 안 맞는 내용은 빠짐없이 notes에 원문 그대로. 없는 값은 빈 문자열, 추측 금지.\n\n${raw}`, { json: true });
-        const j = JSON.parse(o.match(/\{[\s\S]*\}/)[0]);
-        j.legs = (j.legs || []).map((x, i) => Object.assign({ id: 'imp' + hash(JSON.stringify(x)) + i, region: 'de' }, x));
-        j.stats = { legs: j.legs.filter((x) => x.mode !== 'booking').length, bookings: j.legs.filter((x) => x.mode === 'booking').length, cities: (j.trip.cities || []).length, lodging: j.trip.lodging ? j.trip.lodging.split('\n').length : 0, rules: (j.trip.rules || []).length, notes: (j.notes || []).length };
-        res = j;
-      } catch (e) { toast('AI 변환 실패, 기본 변환으로 보여줘요: ' + e.message, 5000); }
+    let res = null, how = '';
+    if (hasAI()) {
+      prev.innerHTML = '<div class="card"><div class="skel"></div><div class="src" style="margin-top:6px">AI가 계획을 읽는 중… (긴 계획은 30초쯤 걸려요)</div></div>';
+      const t0 = performance.now();
+      try { res = await importAI(raw); how = `AI(${lastAI})가 읽음 · ${((performance.now() - t0) / 1000).toFixed(0)}초`; }
+      catch (e) { how = 'AI 실패 → 규칙으로 읽음: ' + String(e.message).slice(0, 120); }
     }
+    if (!res) { res = importText(raw); if (!how) how = '규칙으로 읽음 (AI 키 없음)'; }
+    res.how = how;
     showPreview(res, raw);
   }
   $('#i_parse', sh).onclick = run;
@@ -405,9 +464,11 @@ function importSheet(first) {
     const T = res.trip, st = res.stats;
     prev.innerHTML = `<div class="card" style="display:flex;flex-direction:column;gap:8px">
       <div class="h"><b>변환 결과</b><span class="src">저장 전 미리 보기</span></div>
+      ${res.how ? `<div class="src">${esc(res.how)}</div>` : ''}
       <dl class="kvt"><dt>여행</dt><dd>${esc([T.title, T.purpose, T.who].filter(Boolean).join(' · ') || '-')}</dd><dt>기간</dt><dd>${esc(T.start || '?')} ~ ${esc(T.end || '?')}</dd>
-      <dt>도시</dt><dd>${st.cities}곳 ${esc((T.cities || []).map((c) => c.name).join(' → '))}</dd><dt>이동</dt><dd>${st.legs}건</dd><dt>예약</dt><dd>${st.bookings}건</dd><dt>숙소</dt><dd>${st.lodging}곳</dd><dt>규칙</dt><dd>${st.rules}개</dd><dt>자유 메모</dt><dd>${st.notes}묶음 (원문 보관)</dd></dl>
-      ${res.legs.length ? `<div class="src" style="font-weight:600">이동·예약</div>${res.legs.slice(0, 30).map((l) => `<div class="src" style="color:var(--ink)">${esc(l.dep.replace('T', ' '))} ${l.mode === 'booking' ? '예약 ' + esc(l.no) : `${esc(l.no)} ${esc(l.from)}${l.depPlat ? ' [' + esc(l.depPlat) + ']' : ''} → ${esc(l.to)} ${esc((l.arr || '').slice(11))}${l.cls ? ' · ' + esc(l.cls) : ''}`}</div>`).join('')}` : '<div class="note warn">이동 구간을 못 찾았어요. "12:56 Zürich HB → Bern 13:58"처럼 시각과 화살표가 한 줄에 있으면 인식해요.</div>'}
+      <dt>도시</dt><dd>${st.cities}곳 ${esc((T.cities || []).map((c) => c.name).join(' → '))}</dd><dt>이동</dt><dd>${st.legs}건</dd><dt>예약</dt><dd>${st.bookings}건</dd><dt>숙소</dt><dd>${st.lodging}곳 ${esc((T.lodging || '').split('\n').join(' / '))}</dd><dt>규칙</dt><dd>${st.rules}개</dd><dt>자유 메모</dt><dd>${st.notes}묶음 (원문 보관)</dd></dl>
+      ${res.legs.length ? `<div class="src" style="font-weight:600">이동·예약</div>${res.legs.slice(0, 30).map((l) => `<div class="src" style="color:var(--ink)">${esc(l.dep.replace('T', ' '))} ${l.mode === 'booking' ? '예약 ' + esc(l.no) : `${esc(l.no)} ${esc(l.from)}${l.depPlat ? ' [' + esc(l.depPlat) + ']' : ''} → ${esc(l.to)} ${esc((l.arr || '').slice(11))}${l.cls ? ' · ' + esc(l.cls) : ''}`}</div>`).join('')}` : (hasAI() ? '<div class="note warn">이동·예약을 못 찾았어요. 내용은 자유 메모로 보관돼요.</div>' : '<div class="note warn">규칙 변환으로는 이동을 못 찾았어요. 위에 AI 키를 넣으면 이 글 그대로 AI가 읽어요.</div>')}
+      ${(res.notes || []).length ? `<div class="src" style="font-weight:600">자유 메모</div>${res.notes.slice(0, 6).map((n) => `<div class="src" style="color:var(--ink)">· ${esc(n.section)}: ${esc(String(n.text).slice(0, 80))}</div>`).join('')}` : ''}
       ${(T.rules || []).length ? `<div class="src" style="font-weight:600">규칙 (앱·Claude가 지킬 것)</div>${T.rules.slice(0, 8).map((r) => `<div class="src" style="color:var(--ink)">· ${esc(r)}</div>`).join('')}${T.rules.length > 8 ? `<div class="src">외 ${T.rules.length - 8}개</div>` : ''}` : ''}
       <label class="tg"><span class="src">기존 이동 일정은 지우고 이걸로 바꾸기</span><input type="checkbox" id="i_replace" style="width:auto" ${DB.legs.length ? '' : 'checked'}></label>
       <button class="btn pri full" id="i_save">이대로 저장</button></div>`;
@@ -937,14 +998,14 @@ function reqSheet(prefill) {
       try {
         const j = await fetchJSON(`https://api.github.com/repos/${repo}/issues`, { method: 'POST', headers: { Authorization: 'Bearer ' + DB.prefs.ghToken, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' }, body: JSON.stringify({ title, body, labels: ['app-request'] }) });
         DB.reqs.unshift({ n: j.number, title, state: 'open', at: Date.now(), url: j.html_url }); save();
-        toast(`요청 #${j.number} 접수. Claude가 반영하면 할 일 탭에 알려 드려요`, 4000); $('#reqText', sh).value = ''; $('#reqList', sh).innerHTML = reqList();
+        toast(`요청 #${j.number} 접수. Claude가 반영하면 할 일 탭에 알려 드려요`, 4000); $('#reqText', sh).value = ''; $('#reqList', sh).innerHTML = reqList(); autoNext(sh);
       } catch (e) { toast('보내기 실패: ' + e.message, 5000); }
     } else {
       open(`https://github.com/${repo}/issues/new?labels=app-request&title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`);
       DB.reqs.unshift({ n: 0, title, state: 'draft', at: Date.now() }); save();
     }
   };
-  $('#updBtn', sh).onclick = () => { if (A) { A.checkUpdate(); toast('확인 중…'); } else location.reload(); };
+  $('#updBtn', sh).onclick = () => checkNow();
   syncReqs().then(() => { const el = $('#reqList', sh); if (el) { el.innerHTML = reqList(); bind(el); } const st = $('#reqSt', sh); if (st) st.textContent = '방금 갱신'; });
   bind(sh);
 }
@@ -974,7 +1035,14 @@ function settingsSheet() {
   const p = DB.prefs;
   const info = A ? JSON.parse(A.info()) : { versionName: '브라우저', webBuild: BUILD };
   const sh = sheet('설정', `
+   <div class="card" style="display:flex;flex-direction:column;gap:8px">
+    <b>버전</b><div>앱 ${esc(info.versionName)} · 화면 build ${info.webBuild}</div>
+    <button class="btn pri full" id="s_upd">지금 업데이트 확인</button>
+    <div class="src" id="updSt">${updStatus()}</div>
+    <div class="src">화면은 재설치 없이 바뀐 파일만 받아 적용해요. 여행 기록·설정은 업데이트해도 그대로 남아요.</div>
+   </div>
    <div class="card" style="display:flex;flex-direction:column;gap:10px">
+    <div class="tg"><div><b>성공하면 자동으로 다음 단계</b><div class="src">요청 보내기처럼 잘 끝난 작업은 1초쯤 결과를 보여 주고 창을 닫아요. 실패하거나 확인할 일은 기다려요</div></div><button class="sw" id="s_auto" aria-pressed="${p.autoNext}"></button></div>
     <div class="tg"><div><b>음성 답변</b><div class="src">말로 물으면 답을 읽어 줘요</div></div><button class="sw" id="s_tts" aria-pressed="${p.tts}"></button></div>
     <label class="f">나라 고정 (비우면 위치로 자동)<select id="s_cc">${['', ...P.list].map((c) => `<option value="${c}" ${p.ccOverride === c ? 'selected' : ''}>${c ? P.countryName(c) + ' · ' + P.mapName(c) : '자동 (지금: ' + P.countryName(S.cc) + ')'}</option>`).join('')}</select></label>
    </div>
@@ -995,7 +1063,7 @@ function settingsSheet() {
    </div>
    <button class="btn line" id="s_trip">여행 정보 수정 (목적·기간·도시·취향)</button>
    <div class="grid2"><button class="btn line" id="s_imp">계획 가져오기 (md/txt)</button><button class="btn line" id="s_notes">데이터·md 내보내기</button></div>
-   <div class="card" style="display:flex;flex-direction:column;gap:8px"><b>백업</b><div class="grid2"><button class="btn" id="s_exp">내보내기</button><button class="btn" id="s_imp">가져오기</button></div></div>
+   <div class="card" style="display:flex;flex-direction:column;gap:8px"><b>백업</b><div class="grid2"><button class="btn" id="s_exp">내보내기</button><button class="btn" id="s_bimp">가져오기</button></div></div>
    <div class="src">앱 ${esc(info.versionName)} · 화면 build ${info.webBuild}</div>`);
   const readAI = () => { const g = (id) => $('#' + id, sh).value.trim(); p.gkey = g('s_gkey'); p.akey = g('s_akey'); p.model = g('s_model') || DEF.prefs.model; p.okey = g('s_okey'); p.omodel = g('s_omodel') || DEF.prefs.omodel; p.gmkey = g('s_gmkey'); p.gmodel = g('s_gmodel') || DEF.prefs.gmodel; p.curl = g('s_curl'); p.ckey = g('s_ckey'); p.cmodel = g('s_cmodel'); p.aiFirst = g('s_first'); };
   $('#s_test', sh).onclick = async () => {
@@ -1008,6 +1076,8 @@ function settingsSheet() {
   $('#s_trip', sh).onclick = () => { sh.remove(); tripSheet(false); };
   $('#s_imp', sh).onclick = () => { sh.remove(); importSheet(false); };
   $('#s_notes', sh).onclick = () => { sh.remove(); notesView(); };
+  $('#s_upd', sh).onclick = () => checkNow();
+  $('#s_auto', sh).onclick = (e) => { p.autoNext = !p.autoNext; e.currentTarget.setAttribute('aria-pressed', p.autoNext); save(); };
   $('#s_tts', sh).onclick = (e) => { p.tts = !p.tts; e.currentTarget.setAttribute('aria-pressed', p.tts); save(); };
   $('#s_save', sh).onclick = () => {
     readAI();
@@ -1015,7 +1085,7 @@ function settingsSheet() {
     S.cc = null; save(); whereAmI(); toast('저장했어요'); sh.remove(); render();
   };
   $('#s_exp', sh).onclick = () => { const data = JSON.stringify(Object.assign({}, DB, { cache: {} })); if (A) { const r = A.saveDownload('travel-agent-backup.json', data, 'application/json'); toast(r === 'ok' ? 'Download 폴더에 저장했어요' : r); } else { navigator.clipboard.writeText(data); toast('복사했어요'); } };
-  $('#s_imp', sh).onclick = () => { const s = prompt('백업 내용을 붙여넣으세요'); if (!s) return; try { DB = Object.assign({}, DEF, JSON.parse(s)); save(); toast('가져왔어요'); sh.remove(); render(); } catch (e) { toast('형식이 맞지 않아요'); } };
+  $('#s_bimp', sh).onclick = () => { const s = prompt('백업 내용을 붙여넣으세요'); if (!s) return; try { DB = Object.assign({}, DEF, JSON.parse(s)); save(); toast('가져왔어요'); sh.remove(); render(); } catch (e) { toast('형식이 맞지 않아요'); } };
 }
 
 /* ---------------- Claude (선택, 느린 경로) ---------------- */
@@ -1030,10 +1100,10 @@ const AIS = {
 function hasAI() { return Object.values(AIS).some((a) => a.has(DB.prefs)); }
 function aiOrder() { const p = DB.prefs; return [p.aiFirst, ...Object.keys(AIS)].filter((k, i, a) => AIS[k] && a.indexOf(k) === i && AIS[k].has(p)); }
 async function callAI(kind, sys, user, opt) {
-  const p = DB.prefs; const max = opt.json ? 2000 : 700;
+  const p = DB.prefs; const max = opt.max || (opt.json ? 2000 : 700); const ms = opt.ms || 45000;
   if (kind === 'anthropic') {
     const body = { model: p.model || 'claude-haiku-5-5', max_tokens: max, system: sys, messages: [{ role: 'user', content: user }] };
-    const call = (b) => fetchJSON('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': p.akey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, body: JSON.stringify(b) }, 45000);
+    const call = (b) => fetchJSON('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': p.akey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, body: JSON.stringify(b) }, ms);
     let j;
     if (!opt.json && !opt.test) { try { j = await call(Object.assign({}, body, { tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }] })); } catch (e) { j = null; } }
     if (!j) j = await call(body);
@@ -1042,16 +1112,16 @@ async function callAI(kind, sys, user, opt) {
   if (kind === 'openai' || kind === 'custom') {
     const url = kind === 'openai' ? 'https://api.openai.com/v1/chat/completions' : p.curl.replace(/\/+$/, '') + (/\/chat\/completions$/.test(p.curl) ? '' : '/chat/completions');
     const h = { 'Content-Type': 'application/json' }; const key = kind === 'openai' ? p.okey : p.ckey; if (key) h.Authorization = 'Bearer ' + key;
-    const j = await fetchJSON(url, { method: 'POST', headers: h, body: JSON.stringify({ model: kind === 'openai' ? p.omodel || 'gpt-4o-mini' : p.cmodel, max_tokens: max, messages: [{ role: 'system', content: sys }, { role: 'user', content: user }] }) }, 45000);
+    const j = await fetchJSON(url, { method: 'POST', headers: h, body: JSON.stringify({ model: kind === 'openai' ? p.omodel || 'gpt-4o-mini' : p.cmodel, max_tokens: max, messages: [{ role: 'system', content: sys }, { role: 'user', content: user }] }) }, ms);
     return ((j.choices || [])[0] || {}).message.content.trim();
   }
   if (kind === 'gemini') {
     const m = p.gmodel || 'gemini-2.5-flash';
-    const body = { systemInstruction: { parts: [{ text: sys }] }, contents: [{ role: 'user', parts: [{ text: user }] }], generationConfig: { maxOutputTokens: max } };
+    const body = { systemInstruction: { parts: [{ text: sys }] }, contents: [{ role: 'user', parts: [{ text: user }] }], generationConfig: Object.assign({ maxOutputTokens: max }, opt.json ? { responseMimeType: 'application/json' } : {}) };
     if (!opt.json && !opt.test) body.tools = [{ google_search: {} }];
     let j;
-    try { j = await fetchJSON(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(p.gmkey)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, 45000); }
-    catch (e) { if (!body.tools) throw e; delete body.tools; j = await fetchJSON(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(p.gmkey)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, 45000); }
+    try { j = await fetchJSON(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(p.gmkey)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, ms); }
+    catch (e) { if (!body.tools) throw e; delete body.tools; j = await fetchJSON(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(p.gmkey)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, ms); }
     return (((j.candidates || [])[0] || {}).content || { parts: [] }).parts.map((x) => x.text || '').join('').trim();
   }
   throw new Error('알 수 없는 AI');
@@ -1063,7 +1133,7 @@ async function claude(prompt, opt) {
   if (!order.length) throw new Error('설정에 AI API 키가 없어요');
   const { cur, next } = nowLeg();
   const ctx = `현지 시각 ${new Date().toLocaleString('ko-KR')} (한국 ${seoul.format(new Date())}). 위치: ${S.city || '?'}, ${P.countryName(S.cc)}${DB.lastFix ? ` (${DB.lastFix.lat.toFixed(4)}, ${DB.lastFix.lon.toFixed(4)})` : ''}. 지금 이동: ${cur ? JSON.stringify({ no: cur.no, from: cur.from, to: cur.to, arr: cur.arr }) : '없음'}. 다음 일정: ${next ? JSON.stringify({ no: next.no, from: next.from, dep: next.dep, plat: next.depPlat }) : '없음'}. ${tripCtx()}`;
-  const sys = '너는 여행 중인 사용자의 비서다. 한국어로 3~5문장, 결론과 숫자를 먼저 말한다. 확인하지 못한 스펙(와이파이, 샤워, 운행 여부 등)은 단정하지 말고 "확인 필요"라고 한다. 현지 시각을 고려한다. 할 수 없는 일(깨워주기, 결제 등)은 약속하지 않는다. 웹 검색을 했다면 출처 이름을 짧게 붙인다.';
+  const sys = opt.sys || '너는 여행 중인 사용자의 비서다. 한국어로 3~5문장, 결론과 숫자를 먼저 말한다. 확인하지 못한 스펙(와이파이, 샤워, 운행 여부 등)은 단정하지 말고 "확인 필요"라고 한다. 현지 시각을 고려한다. 할 수 없는 일(깨워주기, 결제 등)은 약속하지 않는다. 웹 검색을 했다면 출처 이름을 짧게 붙인다.';
   const user = (opt.json || opt.test ? '' : ctx + '\n\n') + prompt;
   const errs = [];
   for (const k of order) {
@@ -1184,11 +1254,25 @@ function sheet(title, html) {
   const el = document.createElement('div'); el.className = 'sheet';
   el.innerHTML = `<div class="sh"><b>${esc(title)}</b><button class="btn sm" data-close>닫기</button></div><div class="sb">${html}</div>`;
   $('[data-close]', el).onclick = () => el.remove();
+  // 쓰기 칸은 크게 키울 수 있게
+  $$('textarea', el).forEach((ta) => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'btn sm line grow'; b.textContent = '크게';
+    b.onclick = () => { const big = ta.classList.toggle('big'); b.textContent = big ? '작게' : '크게'; ta.focus(); };
+    ta.insertAdjacentElement('afterend', b);
+  });
   $('#app').appendChild(el); return el;
+}
+// 성공한 작업 뒤: 약 1초 결과를 보여 준 뒤 자동으로 창을 닫는다(설정에서 끌 수 있음)
+function autoNext(sh, then) {
+  if (!DB.prefs.autoNext) return;
+  setTimeout(() => { if (sh && sh.isConnected) sh.remove(); if (then) then(); }, 1000);
 }
 
 /* ---------------- 렌더 / 이벤트 ---------------- */
-function go(v) { S.view = v; render(); }
+const HIST = [];
+function go(v, back) { if (!back && v !== S.view) { HIST.push(S.view); if (HIST.length > 30) HIST.shift(); } S.view = v; render(); }
+// 뒤로: 방금 보던 화면으로 돌아간다(없으면 홈)
+function goBack() { while (HIST.length) { const v = HIST.pop(); if (v !== S.view && (v !== 'result' || S.res)) { go(v, true); return true; } } if (S.view !== 'home') { go('home', true); return true; } return false; }
 function render() {
   const sc = $('#screen');
   if (map && S.view !== 'result') { map.remove(); map = null; }
@@ -1252,17 +1336,58 @@ $('#reqBtn').onclick = () => reqSheet();
 $('#setBtn').onclick = settingsSheet;
 $$('.tab').forEach((tb) => (tb.onclick = () => go(tb.dataset.tab)));
 
+/* ---------------- 업데이트: 진행 표시 · 완료 팝업 ---------------- */
+let updBusy = false;
+function updStatus() { return updBusy ? '확인 중…' : DB.lastCheck ? `마지막 확인 ${hm(new Date(DB.lastCheck))}` : '아직 확인 안 함'; }
+function setUpdSt(m) { const el = $('#updSt'); if (el) el.textContent = m; }
+function banner(m) { let el = $('#updBanner'); if (!el) { el = document.createElement('div'); el.id = 'updBanner'; el.className = 'updbanner'; el.setAttribute('role', 'status'); $('#app').appendChild(el); } el.textContent = m; return el; }
+function applyingUpdate(build, note) {
+  try { localStorage.setItem('ta.updNote', note || ''); } catch (e) { }
+  banner(`새 화면 build ${build} 받음 · 적용 중…`); setUpdSt('적용 중…');
+}
+function checkNow() {
+  if (updBusy) return; updBusy = true; setUpdSt('확인 중…');
+  const b = banner('업데이트 확인 중…'); setTimeout(() => { if (!/적용/.test(b.textContent)) b.remove(); }, 2500);
+  if (A) { A.checkUpdate(); return; }
+  webCheck(true);
+}
+// 브라우저(PWA)는 version.json 을 직접 확인. 앱(WebView)은 네이티브가 실행·복귀 때와 30분마다 확인한다.
+async function webCheck(manual) {
+  try {
+    const v = await fetchJSON('version.json?t=' + Date.now(), { cache: 'no-store' }, 6000);
+    window.onAppUpdated(v.build > BUILD ? { updated: true, build: v.build, note: v.note } : { updated: false, build: BUILD }, manual);
+  } catch (e) { window.onAppUpdated({ updated: false, error: navigator.onLine === false ? '오프라인' : e.message }, manual); }
+}
+// 업데이트가 적용된 뒤 처음 열릴 때 반드시 완료 팝업을 띄운다(직접 닫을 때까지 유지).
+function updateDonePopup() {
+  let apkName = ''; try { apkName = A ? JSON.parse(A.info()).versionName : ''; } catch (e) { }
+  let last = null; try { last = JSON.parse(localStorage.getItem('ta.ver') || 'null'); } catch (e) { }
+  try { localStorage.setItem('ta.ver', JSON.stringify({ build: BUILD, apk: apkName })); } catch (e) { }
+  const lines = [];
+  if (!last) { if (!DB.trip && !DB.legs.length) return; lines.push(`화면 build ${BUILD}`); }
+  else {
+    if (BUILD > (last.build || 0)) lines.push(`화면 build ${last.build} → ${BUILD}`);
+    if (A && last.apk && last.apk !== apkName) lines.push(`앱 ${last.apk} → ${apkName}`);
+  }
+  if (!lines.length) return;
+  const stored = localStorage.getItem('ta.updNote'); try { localStorage.removeItem('ta.updNote'); } catch (e) { }
+  const el = document.createElement('div'); el.className = 'modal'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', '업데이트 완료');
+  el.innerHTML = `<div class="mbox"><b style="font-size:17px">업데이트 완료</b><div class="num">${lines.map(esc).join('<br>')}</div><div class="src" id="updNote">${esc(stored || '')}</div><div class="src">여행 기록·설정은 그대로예요.</div><button class="btn pri full" id="updOk">확인</button></div>`;
+  $('#app').appendChild(el); $('#updOk', el).onclick = () => el.remove();
+  if (!stored) fetchJSON('version.json', {}, 4000).then((v) => { const n = $('#updNote', el); if (n && v.note) n.textContent = v.note; }).catch(() => { });
+}
+
 // 네이티브 → 웹 콜백
 window.onBack = () => {
   const sh = $$('.sheet'); if (sh.length) { sh[sh.length - 1].remove(); return true; }
   if (vEl) { closeVoice(); return true; }
-  if (S.view === 'xfer') { go('move'); return true; }
-  if (S.view !== 'home') { go('home'); return true; }
-  return false;
+  return goBack();
 };
 window.onAppUpdated = (r, manual) => {
-  if (r.updated) { toast(`새 화면 적용 (build ${r.build})${r.note ? ': ' + r.note : ''}`, 3500); setTimeout(() => location.reload(), 1200); }
-  else if (manual) toast(r.error ? '업데이트 확인 실패: ' + r.error : `최신이에요 (build ${r.build})`, 3500);
+  if (!r.error) { DB.lastCheck = Date.now(); save(); }
+  if (r.updated) { applyingUpdate(r.build, r.note); setTimeout(() => location.reload(), 700); return; }
+  updBusy = false; const ub = $('#updBanner'); if (ub) ub.remove(); const m = r.error ? '확인 실패: ' + r.error : `최신이에요 (build ${r.build || BUILD})`; setUpdSt(m);
+  if (manual) toast(m, 3500);
 };
 window.onApkAvailable = (apk) => { DB.apk = apk; save(); badge(); if (S.view === 'inbox') render(); };
 // 네이티브가 APK를 받아 검증까지 끝내면 호출. 버전마다 한 번만 설치를 권한다(마지막 '설치' 탭은 안드로이드가 받음).
@@ -1288,6 +1413,11 @@ window.onAppResume = () => { header(); research(false); syncReqs(); if (S.view =
 // 시작
 setInterval(header, 30000);
 whereAmI(); render(); watch();
+updateDonePopup();
+if (!A) {
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
+  webCheck(false); setInterval(() => webCheck(false), 30 * 60e3);
+}
 if (!DB.trip) setTimeout(() => importSheet(true), 300);
 if (A && A.takeImport) { const tx = A.takeImport(); if (tx) setTimeout(() => window.onImportText(tx), 400); }
 locate(120000).then(async (f) => { if (f) { S.here = f; await whereAmI(); } research(false); });

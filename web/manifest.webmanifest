@@ -1,0 +1,11 @@
+{
+ "name": "여행 Agent",
+ "short_name": "여행 Agent",
+ "lang": "ko",
+ "start_url": "./",
+ "scope": "./",
+ "display": "standalone",
+ "background_color": "#0B6E66",
+ "theme_color": "#0B6E66",
+ "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
