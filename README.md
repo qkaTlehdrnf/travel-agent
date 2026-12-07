@@ -34,6 +34,7 @@
 | 저장 | 저장한 장소 태그, Google My Maps용 KML 내보내기 |
 | 상단 고정 | 다음 일정 시각·남은 시간, 요청, 설정 |
 | 하단 고정 | 화장실 버튼, "버튼에 없는 건 여기에 말하기" 입력줄(마이크 / X+보내기), 탭 |
+| 빈칸 Agent | 입력줄·계획 넣기 칸에 원하는 걸 적으면(계획 전체, "체크인 16시로 바꿔" 등) 앱 일정·메모를 그대로 고침. 빠른 모델(기본 Claude Haiku)이 먼저 판단·처리하고, 길거나 어렵다고 판단하면 큰 모델(기본 Claude Opus)로 넘김. 고친 내용 목록과 되돌리기 표시. AI 키(설정 또는 계획 넣기 화면)가 필요하고, 없거나 실패하면 규칙 변환 |
 
 사용성 규칙: 자주 쓰는 버튼은 항상 같은 자리에 고정, 뒤로 가기는 방금 본 화면으로, 성공한 작업은 1초쯤 결과를 보여 주고 자동으로 닫힘(설정에서 끌 수 있음), 쓰기 칸은 "크게" 버튼으로 키울 수 있음, 텍스트/md 계획은 형식이 달라도 알아서 구조화.
 
@@ -90,6 +91,7 @@ build.sh            APK 빌드 (apt: android-sdk-platform-23 aapt zipalign apksi
 | 목표가 크고 가까울수록 빨리 누른다 | Fitts의 법칙 [3] | 원탭 버튼을 크게, 자주 쓰는 동작은 화면 이동 없이 |
 | 시스템 상태를 항상 보여 준다 | Nielsen, 사용성 휴리스틱 1번 [4] | 업데이트 진행 띠·완료 팝업, 데이터 출처·확인 시각 표시 |
 | 기억보다 다시 보기 | Nielsen, 휴리스틱 6번 [4] | 다음 일정 상단 상시 표시, 뒤로 가기는 방금 본 화면으로 |
+| 쉬운 일은 작은 모델, 어려운 일만 큰 모델 | 모델 연쇄·라우팅으로 품질 유지하며 비용·지연 감소 (FrugalGPT [7], RouteLLM [8]) | 빈칸 Agent가 Haiku로 먼저 판단하고 스스로 "어려움"이라 답할 때만 Opus 호출 |
 | 사진 콘텐츠는 재사용 허락된 출처만 저장 | Google Maps Platform 약관 [5], Commons 라이선스 [6] | 오프라인 표지판 사진은 Commons에서만 받음 |
 
 참고 문헌
@@ -99,6 +101,8 @@ build.sh            APK 빌드 (apt: android-sdk-platform-23 aapt zipalign apksi
 4. J. Nielsen, "10 Usability Heuristics for User Interface Design", Nielsen Norman Group, 1994. <https://www.nngroup.com/articles/ten-usability-heuristics/>
 5. Google Maps Platform Terms of Service. <https://cloud.google.com/maps-platform/terms>
 6. Wikimedia Commons, Licensing. <https://commons.wikimedia.org/wiki/Commons:Licensing>
+7. L. Chen, M. Zaharia, J. Zou, "FrugalGPT: How to Use Large Language Models While Reducing Cost and Improving Performance", arXiv:2305.05176, 2023.
+8. I. Ong et al., "RouteLLM: Learning to Route LLMs with Preference Data", arXiv:2406.18665, 2024.
 
 ## 라이선스
 

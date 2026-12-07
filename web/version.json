@@ -1,6 +1,6 @@
 {
- "build": 5,
- "note": "계획 가져오기를 AI가 읽도록: 형식 상관없이 AI가 구조화, 키 없거나 실패하면 규칙 변환",
+ "build": 6,
+ "note": "빈칸 Agent: 적은 대로 일정 고침, Haiku가 먼저 판단하고 어려우면 Opus로",
  "files": [
   "app.js",
   "icon.svg",
