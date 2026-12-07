@@ -6,6 +6,7 @@
 - `android/` 얇은 WebView 껍데기 (Java 8, API 23 SDK로 컴파일, targetSdk 30). 음성 인식·TTS·알람·외부 앱 열기·자동 업데이트(화면은 version.json build, 앱은 version.json apk → 받기·검증·설치 화면, 켜 둔 동안 30분마다 확인)를 `window.Android` 브리지로 제공.
 - `web/` 실제 화면. `https://qkatlehdrnf.github.io/travel-agent/` 로 배포되고, 앱은 `version.json` 의 `build` 가 오르면 파일을 받아 즉시 다시 그린다. **화면 수정은 APK 재설치 없이 반영된다.**
 - `web/app.js` 화면·라우터, `web/packs.js` 국가 팩(지도 앱·승강장 표기·권장 앱).
+- 빈칸 Agent(`agent`→`applyOps`): 자유 입력은 규칙 파서가 아니라 LLM이 읽어 ops(trip·cities·add/update/delete_leg·add/delete_note·clear_plan)로 앱 데이터를 고친다. 빠른 모델(`prefs.model`, Haiku)이 먼저, `kind:"hard"` 이면 큰 모델(`prefs.bigModel`, Opus). 되돌리기 유지. 규칙 파서(`importText`)는 키 없음·실패 시 대체용.
 - 데이터: OSM(Overpass/Nominatim), Wikimedia Commons, 선택적으로 Google Places·Anthropic API(키는 폰에만 저장).
 
 ## 앱 요청 처리 (`app-request` 라벨 이슈)
